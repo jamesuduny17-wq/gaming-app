@@ -1,0 +1,353 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>City Bike Racer</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #101629;
+      color: #f5f7ff;
+      font-family: system-ui, sans-serif;
+    }
+    .game { width: min(94vw, 460px); text-align: center; }
+    h1 { margin: 12px 0; color: #7de3ff; }
+    .hud {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 10px 0;
+      color: #dce7ff;
+      font-size: .9rem;
+    }
+    .progress {
+      height: 9px;
+      margin-bottom: 12px;
+      overflow: hidden;
+      border-radius: 99px;
+      background: #29344d;
+    }
+    #bar {
+      width: 0;
+      height: 100%;
+      background: linear-gradient(90deg, #51e6c1, #6bbcff);
+      transition: width .15s;
+    }
+    .stage { position: relative; }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 2px solid #53698a;
+      border-radius: 14px;
+      background: #222;
+    }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      padding: 22px;
+      border-radius: 14px;
+      background: #091225bf;
+    }
+    .overlay[hidden] { display: none; }
+    .overlay h2 { margin: 0 0 8px; font-size: 2rem; }
+    .overlay p { margin: 0 0 18px; color: #d2def2; }
+    button {
+      padding: 12px 20px;
+      border: 0;
+      border-radius: 10px;
+      background: #66e4ff;
+      color: #091225;
+      font: inherit;
+      font-weight: 850;
+      cursor: pointer;
+    }
+    .controls {
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      margin: 12px;
+    }
+    .controls button { width: 90px; font-size: 1.35rem; touch-action: manipulation; }
+    .hint { margin: 8px 0 18px; color: #abb9d3; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <main class="game">
+    <h1>🏍️ City Bike Racer</h1>
+    <div class="hud">
+      <span id="levelLabel">Level 1</span>
+      <span id="cityLabel">Downtown Dash</span>
+      <span id="scoreLabel">Score: 0</span>
+    </div>
+    <div class="progress" aria-label="Level progress">
+      <div id="bar"></div>
+    </div>
+
+    <div class="stage">
+      <canvas id="game" width="420" height="680" aria-label="Bike racing game"></canvas>
+      <div class="overlay" id="overlay">
+        <h2 id="overlayTitle">Ready to race?</h2>
+        <p id="overlayText">Dodge rival bikes and race through 10 city levels.</p>
+        <button id="startButton" type="button">Start race</button>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="leftButton" type="button" aria-label="Steer left">←</button>
+      <button id="rightButton" type="button" aria-label="Steer right">→</button>
+    </div>
+    <p class="hint">Steer with ← → or A / D. Avoid the other bikes!</p>
+  </main>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const overlay = document.getElementById("overlay");
+    const startButton = document.getElementById("startButton");
+
+    const cities = [
+      "Downtown Dash", "Neon Market", "Harbor Loop", "Old Town Sprint",
+      "Metro Rush", "Skyline Circuit", "Rainy Boulevard", "Night Market Run",
+      "Elevated Express", "Grand City Finale"
+    ];
+    const laneCenters = [120, 210, 300];
+    const playerY = 565;
+    const bikeColors = ["#ff677d", "#ffd166", "#a78bfa", "#5eead4", "#ff9f43"];
+
+    let state = "ready";
+    let level = 1;
+    let lane = 1;
+    let distance = 0;
+    let score = 0;
+    let roadOffset = 0;
+    let spawnTimer = 0;
+    let lastTime = 0;
+    let rivals = [];
+    let bannerTimer = 0;
+
+    function levelTarget() {
+      return 1800 + level * 450;
+    }
+
+    function updateHud() {
+      document.getElementById("levelLabel").textContent = `Level ${level} / 10`;
+      document.getElementById("cityLabel").textContent = cities[level - 1];
+      document.getElementById("scoreLabel").textContent = `Score: ${score}`;
+      document.getElementById("bar").style.width =
+        `${Math.min(100, (distance / levelTarget()) * 100)}%`;
+    }
+
+    function drawCity() {
+      ctx.fillStyle = "#182b35";
+      ctx.fillRect(0, 0, 420, 680);
+
+      // Buildings along both sides of the road.
+      for (let y = -90; y < 700; y += 110) {
+        const offset = (roadOffset * 0.45) % 110;
+        const by = y + offset;
+
+        ctx.fillStyle = "#263b49";
+        ctx.fillRect(5, by, 56, 88);
+        ctx.fillRect(359, by + 20, 56, 88);
+
+        ctx.fillStyle = "#ffd166";
+        for (let row = 0; row < 3; row++) {
+          for (let col = 0; col < 3; col++) {
+            ctx.globalAlpha = ((row + col + level) % 3 === 0) ? 0.35 : 0.85;
+            ctx.fillRect(13 + col * 15, by + 12 + row * 22, 7, 10);
+            ctx.fillRect(367 + col * 15, by + 32 + row * 22, 7, 10);
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // Road and edge lines.
+      ctx.fillStyle = "#30343c";
+      ctx.fillRect(70, 0, 280, 680);
+      ctx.fillStyle = "#f4d35e";
+      ctx.fillRect(74, 0, 3, 680);
+      ctx.fillRect(343, 0, 3, 680);
+
+      // Lane markings.
+      ctx.fillStyle = "#e9edf0";
+      const dashOffset = roadOffset % 90;
+      for (let y = -90 + dashOffset; y < 700; y += 90) {
+        ctx.fillRect(163, y, 4, 45);
+        ctx.fillRect(253, y, 4, 45);
+      }
+    }
+
+    function drawBike(x, y, color, player = false) {
+      ctx.save();
+      ctx.translate(x, y);
+
+      // Wheels
+      ctx.fillStyle = "#080b10";
+      ctx.beginPath();
+      ctx.ellipse(0, -23, 8, 14, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 23, 8, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Bike frame and body
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(0, -17);
+      ctx.lineTo(-12, 4);
+      ctx.lineTo(0, 17);
+      ctx.lineTo(12, 4);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 11, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rider helmet
+      ctx.fillStyle = player ? "#eaffff" : "#f4f0e8";
+      ctx.beginPath();
+      ctx.arc(0, -7, 7, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (player) {
+        ctx.shadowColor = "#66e4ff";
+        ctx.shadowBlur = 14;
+        ctx.strokeStyle = "#66e4ff";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-15, -28, 30, 56);
+      }
+      ctx.restore();
+    }
+
+    function draw() {
+      drawCity();
+
+      for (const rival of rivals) {
+        drawBike(laneCenters[rival.lane], rival.y, rival.color);
+      }
+
+      drawBike(laneCenters[lane], playerY, "#45d9ff", true);
+
+      if (bannerTimer > 0) {
+        ctx.fillStyle = "#081325cc";
+        ctx.fillRect(45, 275, 330, 75);
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "center";
+        ctx.font = "bold 28px system-ui";
+        ctx.fillText(`LEVEL ${level}!`, 210, 322);
+      }
+    }
+
+    function endGame(won) {
+      state = won ? "won" : "over";
+      overlay.hidden = false;
+      document.getElementById("overlayTitle").textContent =
+        won ? "🏆 City champion!" : "Race over!";
+      document.getElementById("overlayText").textContent = won
+        ? `You completed all 10 levels with ${score} points!`
+        : `You reached level ${level} with ${score} points. Give it another try!`;
+      startButton.textContent = "Race again";
+    }
+
+    function update(dt) {
+      if (state !== "playing") return;
+
+      const playerSpeed = 150 + level * 20;
+      const rivalSpeed = 150 + level * 24;
+      const spawnInterval = Math.max(0.5, 1.55 - level * 0.09);
+
+      distance += playerSpeed * dt;
+      roadOffset = (roadOffset + playerSpeed * dt) % 90;
+      spawnTimer += dt;
+      bannerTimer = Math.max(0, bannerTimer - dt);
+
+      if (spawnTimer >= spawnInterval) {
+        spawnTimer = 0;
+        rivals.push({
+          lane: Math.floor(Math.random() * 3),
+          y: -45,
+          color: bikeColors[Math.floor(Math.random() * bikeColors.length)]
+        });
+      }
+
+      for (const rival of rivals) rival.y += rivalSpeed * dt;
+
+      for (const rival of rivals) {
+        if (rival.lane === lane && Math.abs(rival.y - playerY) < 43) {
+          endGame(false);
+          return;
+        }
+      }
+
+      const passed = rivals.filter(rival => rival.y > 700).length;
+      score += passed * 10;
+      rivals = rivals.filter(rival => rival.y <= 700);
+
+      if (distance >= levelTarget()) {
+        if (level === 10) {
+          endGame(true);
+          return;
+        }
+        level++;
+        distance = 0;
+        rivals = [];
+        spawnTimer = 0;
+        bannerTimer = 1.8;
+      }
+
+      updateHud();
+    }
+
+    function moveBike(direction) {
+      if (state === "playing") {
+        lane = Math.max(0, Math.min(2, lane + direction));
+      }
+    }
+
+    document.addEventListener("keydown", event => {
+      const key = event.key.toLowerCase();
+      if (["arrowleft", "arrowright", " "].includes(key)) event.preventDefault();
+      if (key === "arrowleft" || key === "a") moveBike(-1);
+      if (key === "arrowright" || key === "d") moveBike(1);
+    });
+
+    document.getElementById("leftButton").addEventListener("click", () => moveBike(-1));
+    document.getElementById("rightButton").addEventListener("click", () => moveBike(1));
+
+    startButton.addEventListener("click", () => {
+      level = 1;
+      lane = 1;
+      distance = 0;
+      score = 0;
+      rivals = [];
+      spawnTimer = 0;
+      roadOffset = 0;
+      state = "playing";
+      overlay.hidden = true;
+      updateHud();
+    });
+
+    function gameLoop(time) {
+      const dt = Math.min((time - lastTime) / 1000 || 0, 0.04);
+      lastTime = time;
+      update(dt);
+      draw();
+      requestAnimationFrame(gameLoop);
+    }
+
+    updateHud();
+    requestAnimationFrame(gameLoop);
+  </script>
+</body>
+</html>
